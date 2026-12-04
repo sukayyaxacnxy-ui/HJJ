@@ -1,0 +1,1187 @@
+--// Services
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+--// หา Parent ที่ปลอดภัยสำหรับ ScreenGui (รองรับทั้ง Executor และ Studio)
+local function GetSafeGuiParent()
+	local okCore, core = pcall(function()
+		return game:GetService("CoreGui")
+	end)
+	if okCore and core then
+		local testOk = pcall(function()
+			local f = Instance.new("Folder")
+			f.Name = "_test_gui"
+			f.Parent = core
+			f:Destroy()
+		end)
+		if testOk then
+			return core
+		end
+	end
+
+	local pg = LocalPlayer and (LocalPlayer:FindFirstChild("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 5))
+	return pg
+end
+
+local GuiParent = GetSafeGuiParent()
+if not GuiParent then
+	warn("NovaHub: หา GuiParent ไม่เจอ (ต้องเป็น LocalScript)")
+	return
+end
+print("NovaHub: โหลดแล้ว")
+
+local UI_NAME = "NovaHub_Fixed_v6_1"
+local oldGui = GuiParent:FindFirstChild(UI_NAME)
+if oldGui then
+	oldGui:Destroy()
+end
+
+--// ขนาดหน้าจอ
+local vp = (Camera and Camera.ViewportSize) or Vector2.new(1280, 720)
+local IsSmallScreen = (math.min(vp.X, vp.Y) < 500) or UserInputService.TouchEnabled
+
+--// ธีมสี
+local Theme = {
+	Background = Color3.fromRGB(16, 18, 25),
+	Sidebar = Color3.fromRGB(22, 25, 34),
+	Element = Color3.fromRGB(30, 34, 46),
+	ElementHover = Color3.fromRGB(40, 46, 62),
+	Accent = Color3.fromRGB(88, 101, 242),
+	Text = Color3.fromRGB(244, 246, 250),
+	SubText = Color3.fromRGB(152, 158, 174),
+	Border = Color3.fromRGB(48, 54, 72)
+}
+
+local AccentItems = {}
+
+local function TrackAccent(obj, prop, isGrad)
+	table.insert(AccentItems, {o = obj, p = prop, g = isGrad})
+end
+
+local function SetAccentColor(col)
+	Theme.Accent = col
+	local h, s, v = col:ToHSV()
+	local hi = Color3.fromHSV(h, math.clamp(s * 0.6, 0, 1), math.clamp(v * 1.25, 0, 1))
+	local lo = Color3.fromHSV(h, math.clamp(s * 1.05, 0, 1), math.clamp(v * 0.65, 0, 1))
+
+	for i = #AccentItems, 1, -1 do
+		local item = AccentItems[i]
+		if item.o and item.o.Parent then
+			if item.g then
+				item.o.Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, col),
+					ColorSequenceKeypoint.new(0.5, hi),
+					ColorSequenceKeypoint.new(1, lo)
+				})
+			else
+				if item.o:GetAttribute("NoAccent") then
+					continue
+				end
+				if item.o:GetAttribute("InactiveTab") then
+					continue
+				end
+				item.o[item.p] = col
+			end
+		else
+			table.remove(AccentItems, i)
+		end
+	end
+end
+
+--// ScreenGui
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = UI_NAME
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = GuiParent
+
+local function Corner(parent, rad)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, rad or 6)
+	c.Parent = parent
+	return c
+end
+
+local function Stroke(parent, col, thick)
+	local s = Instance.new("UIStroke")
+	s.Color = col or Theme.Border
+	s.Thickness = thick or 1
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = parent
+	return s
+end
+
+--// =========================================================================
+--// ปุ่มลอยรูปดาวโนวา (Nova Starburst Button)
+--// =========================================================================
+local NovaBtn = Instance.new("TextButton")
+NovaBtn.Name = "NovaButton"
+NovaBtn.Size = UDim2.new(0, 52, 0, 52)
+NovaBtn.Position = UDim2.new(0, 18, 0.25, 0)
+NovaBtn.BackgroundColor3 = Theme.Sidebar
+NovaBtn.Text = ""
+NovaBtn.AutoButtonColor = false
+NovaBtn.Visible = false
+NovaBtn.ZIndex = 30
+NovaBtn.Parent = ScreenGui
+Corner(NovaBtn, 26)
+
+local novaStroke = Stroke(NovaBtn, Color3.new(1, 1, 1), 2)
+local novaGrad = Instance.new("UIGradient")
+novaGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Theme.Accent),
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(185, 205, 255)),
+	ColorSequenceKeypoint.new(1, Theme.Accent)
+})
+novaGrad.Parent = novaStroke
+TrackAccent(novaGrad, "Color", true)
+
+local NovaStar = Instance.new("Frame")
+NovaStar.Name = "NovaStar"
+NovaStar.Size = UDim2.new(0, 34, 0, 34)
+NovaStar.Position = UDim2.new(0.5, 0, 0.5, 0)
+NovaStar.AnchorPoint = Vector2.new(0.5, 0.5)
+NovaStar.BackgroundTransparency = 1
+NovaStar.Parent = NovaBtn
+
+local function MakeSpike(w, h, rot, col, transp)
+	local sp = Instance.new("Frame")
+	sp.Size = UDim2.new(0, w, 0, h)
+	sp.Position = UDim2.new(0.5, 0, 0.5, 0)
+	sp.AnchorPoint = Vector2.new(0.5, 0.5)
+	sp.Rotation = rot
+	sp.BackgroundColor3 = col
+	sp.BackgroundTransparency = transp or 0
+	sp.BorderSizePixel = 0
+	sp.Parent = NovaStar
+	Corner(sp, math.min(w, h) / 2)
+	return sp
+end
+
+MakeSpike(4, 32, 0, Theme.Text, 0.05)
+MakeSpike(4, 32, 90, Theme.Text, 0.05)
+local d1 = MakeSpike(3, 21, 45, Theme.Accent, 0.1)
+local d2 = MakeSpike(3, 21, -45, Theme.Accent, 0.1)
+TrackAccent(d1, "BackgroundColor3", false)
+TrackAccent(d2, "BackgroundColor3", false)
+
+local novaRing = Instance.new("Frame")
+novaRing.Size = UDim2.new(0, 15, 0, 15)
+novaRing.Position = UDim2.new(0.5, 0, 0.5, 0)
+novaRing.AnchorPoint = Vector2.new(0.5, 0.5)
+novaRing.BackgroundColor3 = Theme.Accent
+novaRing.BackgroundTransparency = 0.45
+novaRing.BorderSizePixel = 0
+novaRing.Parent = NovaStar
+Corner(novaRing, 8)
+TrackAccent(novaRing, "BackgroundColor3", false)
+
+local novaCenter = Instance.new("Frame")
+novaCenter.Size = UDim2.new(0, 7, 0, 7)
+novaCenter.Position = UDim2.new(0.5, 0, 0.5, 0)
+novaCenter.AnchorPoint = Vector2.new(0.5, 0.5)
+novaCenter.BackgroundColor3 = Theme.Text
+novaCenter.BorderSizePixel = 0
+novaCenter.Parent = NovaStar
+Corner(novaCenter, 4)
+
+-- ลากปุ่มดาวโนวาได้
+local novaDragged = false
+do
+	local dragging, dragInput, dragStart, startPos
+	NovaBtn.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			novaDragged = false
+			dragStart = input.Position
+			startPos = NovaBtn.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+	NovaBtn.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if input == dragInput and dragging then
+			local delta = input.Position - dragStart
+			if delta.Magnitude > 7 then
+				novaDragged = true
+			end
+			NovaBtn.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+		end
+	end)
+end
+
+--// =========================================================================
+--// ทรงปีกมังกรที่ขอบหน้าต่าง (Dragon Wings)
+--// =========================================================================
+local WingStyles = {
+	Classic = { spar = -24, r1 = -14, r2 = -4, r3 = 8, w = 96, h = 136 },
+	Spread  = { spar = -35, r1 = -22, r2 = -8, r3 = 5, w = 112, h = 148 },
+	Razor   = { spar = -15, r1 = -26, r2 = -17, r3 = -6, w = 104, h = 140 }
+}
+
+local function CreateDragonWing(parent, side)
+	local wing = Instance.new("Frame")
+	wing.Name = side == -1 and "LeftWing" or "RightWing"
+	wing.Size = UDim2.new(0, 0, 0, 136)
+	wing.Position = side == -1 and UDim2.new(0, 6, 0.5, 0) or UDim2.new(1, -6, 0.5, 0)
+	wing.AnchorPoint = side == -1 and Vector2.new(1, 0.5) or Vector2.new(0, 0.5)
+	wing.BackgroundTransparency = 1
+	wing.ClipsDescendants = true
+	wing.ZIndex = 4
+	wing.Parent = parent
+
+	local membrane = Instance.new("Frame")
+	membrane.Size = UDim2.new(0, 82, 0, 110)
+	membrane.Position = side == -1 and UDim2.new(1, -4, 0.5, -4) or UDim2.new(0, 4, 0.5, -4)
+	membrane.AnchorPoint = side == -1 and Vector2.new(1, 0.5) or Vector2.new(0, 0.5)
+	membrane.BackgroundColor3 = Theme.Accent
+	membrane.BackgroundTransparency = 0.58
+	membrane.BorderSizePixel = 0
+	membrane.Parent = wing
+	Corner(membrane, 24)
+	TrackAccent(membrane, "BackgroundColor3", false)
+
+	local spar = Instance.new("Frame")
+	spar.Size = UDim2.new(0, 92, 0, 5)
+	spar.Position = side == -1 and UDim2.new(1, -2, 0.22, 0) or UDim2.new(0, 2, 0.22, 0)
+	spar.AnchorPoint = side == -1 and Vector2.new(1, 0.5) or Vector2.new(0, 0.5)
+	spar.Rotation = -24 * side
+	spar.BackgroundColor3 = Theme.Text
+	spar.BorderSizePixel = 0
+	spar.Parent = wing
+	Corner(spar, 3)
+
+	local talon = Instance.new("Frame")
+	talon.Size = UDim2.new(0, 22, 0, 4)
+	talon.Position = side == -1 and UDim2.new(1, -86, 0.07, 0) or UDim2.new(0, 86, 0.07, 0)
+	talon.AnchorPoint = side == -1 and Vector2.new(1, 0.5) or Vector2.new(0, 0.5)
+	talon.Rotation = 18 * side
+	talon.BackgroundColor3 = Theme.Accent
+	talon.BorderSizePixel = 0
+	talon.Parent = wing
+	Corner(talon, 2)
+	TrackAccent(talon, "BackgroundColor3", false)
+
+	local function MakeRib(yPos, len, rot)
+		local r = Instance.new("Frame")
+		r.Size = UDim2.new(0, len, 0, 4)
+		r.Position = side == -1 and UDim2.new(1, -4, yPos, 0) or UDim2.new(0, 4, yPos, 0)
+		r.AnchorPoint = side == -1 and Vector2.new(1, 0.5) or Vector2.new(0, 0.5)
+		r.Rotation = rot * side
+		r.BackgroundColor3 = Theme.Text
+		r.BackgroundTransparency = 0.22
+		r.BorderSizePixel = 0
+		r.Parent = wing
+		Corner(r, 2)
+		return r
+	end
+
+	local r1 = MakeRib(0.38, 80, -14)
+	local r2 = MakeRib(0.55, 70, -4)
+	local r3 = MakeRib(0.72, 55, 8)
+
+	return {
+		frame = wing,
+		spar = spar,
+		r1 = r1,
+		r2 = r2,
+		r3 = r3,
+		side = side
+	}
+end
+
+--// =========================================================================
+--// UI Library
+--// =========================================================================
+local UILibrary = {}
+
+function UILibrary:CreateWindow(titleText, subText)
+	local Window = {}
+	local firstTab = true
+	local minimized = false
+	local closing = false
+	local currentWingStyle = "Classic"
+	local wingsEnabled = true
+
+	local winW = IsSmallScreen and math.clamp(vp.X - 130, 320, 450) or 530
+	local winH = IsSmallScreen and math.clamp(vp.Y - 70, 230, 320) or 365
+	local topH = 42
+	local sideW = IsSmallScreen and 110 or 146
+
+	local fullSize = UDim2.new(0, winW, 0, winH)
+	local minSize = UDim2.new(0, winW, 0, topH)
+
+	local Holder = Instance.new("Frame")
+	Holder.Name = "WindowHolder"
+	Holder.Size = UDim2.new(0, winW + 210, 0, winH + 60)
+	Holder.Position = UDim2.new(0.5, 0, 0.5, 0)
+	Holder.AnchorPoint = Vector2.new(0.5, 0.5)
+	Holder.BackgroundTransparency = 1
+	Holder.Parent = ScreenGui
+
+	local leftWing = CreateDragonWing(Holder, -1)
+	local rightWing = CreateDragonWing(Holder, 1)
+
+	local function ApplyWing(styleName, show)
+		if styleName and WingStyles[styleName] then
+			currentWingStyle = styleName
+		end
+		if show ~= nil then
+			wingsEnabled = show
+		end
+		local cfg = WingStyles[currentWingStyle] or WingStyles.Classic
+		local targetW = (wingsEnabled and not closing) and cfg.w or 0
+
+		for _, w in ipairs({leftWing, rightWing}) do
+			TweenService:Create(w.frame, TweenInfo.new(0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+				Size = UDim2.new(0, targetW, 0, cfg.h)
+			}):Play()
+			TweenService:Create(w.spar, TweenInfo.new(0.25), {Rotation = cfg.spar * w.side}):Play()
+			TweenService:Create(w.r1, TweenInfo.new(0.25), {Rotation = cfg.r1 * w.side}):Play()
+			TweenService:Create(w.r2, TweenInfo.new(0.25), {Rotation = cfg.r2 * w.side}):Play()
+			TweenService:Create(w.r3, TweenInfo.new(0.25), {Rotation = cfg.r3 * w.side}):Play()
+		end
+	end
+
+	local MainFrame = Instance.new("Frame")
+	MainFrame.Name = "MainFrame"
+	MainFrame.Size = UDim2.new(0, 0, 0, 0)
+	MainFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+	MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+	MainFrame.BackgroundColor3 = Theme.Background
+	MainFrame.BorderSizePixel = 0
+	MainFrame.ClipsDescendants = true
+	MainFrame.ZIndex = 8
+	MainFrame.Parent = Holder
+	Corner(MainFrame, 12)
+
+	local mainStroke = Stroke(MainFrame, Color3.new(1, 1, 1), 2)
+	local borderGrad = Instance.new("UIGradient")
+	borderGrad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Theme.Accent),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(180, 200, 255)),
+		ColorSequenceKeypoint.new(1, Theme.Accent)
+	})
+	borderGrad.Parent = mainStroke
+	TrackAccent(borderGrad, "Color", true)
+
+	local sweep = Instance.new("Frame")
+	sweep.Size = UDim2.new(0.35, 0, 0, 2)
+	sweep.Position = UDim2.new(-0.35, 0, 0, 0)
+	sweep.BackgroundColor3 = Theme.Text
+	sweep.BackgroundTransparency = 0.25
+	sweep.BorderSizePixel = 0
+	sweep.ZIndex = 15
+	sweep.Parent = MainFrame
+
+	local sweepGrad = Instance.new("UIGradient")
+	sweepGrad.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.5, 0.1),
+		NumberSequenceKeypoint.new(1, 1)
+	})
+	sweepGrad.Parent = sweep
+
+	local flapPhase = 0
+	RunService.RenderStepped:Connect(function(dt)
+		if not ScreenGui.Parent then return end
+
+		if NovaBtn.Visible then
+			NovaStar.Rotation = (NovaStar.Rotation + 30 * dt) % 360
+			novaGrad.Rotation = (novaGrad.Rotation + 110 * dt) % 360
+		end
+
+		if Holder.Visible and not closing then
+			borderGrad.Rotation = (borderGrad.Rotation + 95 * dt) % 360
+			local sx = sweep.Position.X.Scale + 0.55 * dt
+			if sx > 1.1 then sx = -0.35 end
+			sweep.Position = UDim2.new(sx, 0, 0, 0)
+
+			if wingsEnabled and not minimized then
+				flapPhase += dt * 2.2
+				local wave = math.sin(flapPhase) * 3
+				local cfg = WingStyles[currentWingStyle] or WingStyles.Classic
+				for _, w in ipairs({leftWing, rightWing}) do
+					w.spar.Rotation = (cfg.spar + wave) * w.side
+					w.r1.Rotation = (cfg.r1 + wave * 0.7) * w.side
+				end
+			end
+		end
+	end)
+
+	local function OpenUI()
+		closing = false
+		NovaBtn.Visible = false
+		Holder.Visible = true
+		MainFrame.BackgroundTransparency = 0
+		mainStroke.Transparency = 0
+		MainFrame.Size = UDim2.new(0, 0, 0, 0)
+
+		TweenService:Create(
+			MainFrame,
+			TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+			{Size = minimized and minSize or fullSize}
+		):Play()
+
+		task.delay(0.1, function()
+			if not closing then
+				ApplyWing(currentWingStyle, wingsEnabled)
+			end
+		end)
+	end
+
+	local function CloseToNova()
+		if closing then return end
+		closing = true
+
+		for _, w in ipairs({leftWing, rightWing}) do
+			TweenService:Create(w.frame, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+				Size = UDim2.new(0, 0, 0, w.frame.Size.Y.Offset)
+			}):Play()
+		end
+
+		local tw = TweenService:Create(
+			MainFrame,
+			TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.In),
+			{Size = UDim2.new(0, 0, 0, 0), BackgroundTransparency = 0.8}
+		)
+		TweenService:Create(mainStroke, TweenInfo.new(0.22), {Transparency = 1}):Play()
+		tw:Play()
+		tw.Completed:Wait()
+
+		Holder.Visible = false
+		NovaBtn.Visible = true
+		NovaBtn.Size = UDim2.new(0, 12, 0, 12)
+		TweenService:Create(
+			NovaBtn,
+			TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+			{Size = UDim2.new(0, 52, 0, 52)}
+		):Play()
+	end
+
+	NovaBtn.MouseButton1Click:Connect(function()
+		if not novaDragged then
+			OpenUI()
+		end
+	end)
+
+	local Topbar = Instance.new("Frame")
+	Topbar.Size = UDim2.new(1, 0, 0, topH)
+	Topbar.BackgroundColor3 = Theme.Sidebar
+	Topbar.BorderSizePixel = 0
+	Topbar.ZIndex = 9
+	Topbar.Parent = MainFrame
+
+	local topLine = Instance.new("Frame")
+	topLine.Size = UDim2.new(1, 0, 0, 1)
+	topLine.Position = UDim2.new(0, 0, 1, -1)
+	topLine.BackgroundColor3 = Theme.Border
+	topLine.BorderSizePixel = 0
+	topLine.Parent = Topbar
+
+	local titleLbl = Instance.new("TextLabel")
+	titleLbl.Size = UDim2.new(0, 125, 1, 0)
+	titleLbl.Position = UDim2.new(0, 14, 0, 0)
+	titleLbl.BackgroundTransparency = 1
+	titleLbl.Text = titleText or "NOVA HUB"
+	titleLbl.TextColor3 = Theme.Text
+	titleLbl.Font = Enum.Font.GothamBold
+	titleLbl.TextSize = 14
+	titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+	titleLbl.Parent = Topbar
+
+	local badge = Instance.new("Frame")
+	badge.Size = UDim2.new(0, 66, 0, 20)
+	badge.Position = UDim2.new(0, 100, 0.5, -10)
+	badge.BackgroundColor3 = Theme.Accent
+	badge.Parent = Topbar
+	Corner(badge, 5)
+	TrackAccent(badge, "BackgroundColor3", false)
+
+	local subLbl = Instance.new("TextLabel")
+	subLbl.Size = UDim2.new(1, 0, 1, 0)
+	subLbl.BackgroundTransparency = 1
+	subLbl.Text = subText or "v6.1"
+	subLbl.TextColor3 = Theme.Text
+	subLbl.Font = Enum.Font.GothamBold
+	subLbl.TextSize = 10
+	subLbl.Parent = badge
+
+	local closeBtn = Instance.new("TextButton")
+	closeBtn.Size = UDim2.new(0, 28, 0, 28)
+	closeBtn.Position = UDim2.new(1, -36, 0.5, -14)
+	closeBtn.BackgroundColor3 = Theme.Element
+	closeBtn.Text = "×"
+	closeBtn.TextColor3 = Theme.SubText
+	closeBtn.Font = Enum.Font.GothamBold
+	closeBtn.TextSize = 18
+	closeBtn.AutoButtonColor = false
+	closeBtn:SetAttribute("NoAccent", true)
+	closeBtn.Parent = Topbar
+	Corner(closeBtn, 6)
+
+	closeBtn.MouseButton1Click:Connect(function()
+		CloseToNova()
+	end)
+
+	local minBtn = Instance.new("TextButton")
+	minBtn.Size = UDim2.new(0, 28, 0, 28)
+	minBtn.Position = UDim2.new(1, -70, 0.5, -14)
+	minBtn.BackgroundColor3 = Theme.Element
+	minBtn.Text = "−"
+	minBtn.TextColor3 = Theme.SubText
+	minBtn.Font = Enum.Font.GothamBold
+	minBtn.TextSize = 18
+	minBtn.AutoButtonColor = false
+	minBtn:SetAttribute("NoAccent", true)
+	minBtn.Parent = Topbar
+	Corner(minBtn, 6)
+
+	minBtn.MouseButton1Click:Connect(function()
+		if closing then return end
+		minimized = not minimized
+		minBtn.Text = minimized and "+" or "−"
+		TweenService:Create(MainFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+			Size = minimized and minSize or fullSize
+		}):Play()
+		local wSize = (wingsEnabled and not minimized) and (WingStyles[currentWingStyle].w) or 0
+		for _, w in ipairs({leftWing, rightWing}) do
+			TweenService:Create(w.frame, TweenInfo.new(0.22), {Size = UDim2.new(0, wSize, 0, w.frame.Size.Y.Offset)}):Play()
+		end
+	end)
+
+	do
+		local dragging, dragInput, dragStart, startPos
+		Topbar.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				dragging = true
+				dragStart = input.Position
+				startPos = Holder.Position
+				input.Changed:Connect(function()
+					if input.UserInputState == Enum.UserInputState.End then
+						dragging = false
+					end
+				end)
+			end
+		end)
+		Topbar.InputChanged:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+				dragInput = input
+			end
+		end)
+		UserInputService.InputChanged:Connect(function(input)
+			if input == dragInput and dragging then
+				local delta = input.Position - dragStart
+				Holder.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+			end
+		end)
+	end
+
+	local Sidebar = Instance.new("Frame")
+	Sidebar.Size = UDim2.new(0, sideW, 1, -topH)
+	Sidebar.Position = UDim2.new(0, 0, 0, topH)
+	Sidebar.BackgroundColor3 = Theme.Sidebar
+	Sidebar.BorderSizePixel = 0
+	Sidebar.ZIndex = 9
+	Sidebar.Parent = MainFrame
+
+	local sideList = Instance.new("UIListLayout")
+	sideList.Padding = UDim.new(0, 6)
+	sideList.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	sideList.SortOrder = Enum.SortOrder.LayoutOrder
+	sideList.Parent = Sidebar
+
+	local sidePad = Instance.new("UIPadding")
+	sidePad.PaddingTop = UDim.new(0, 10)
+	sidePad.Parent = Sidebar
+
+	local sideLine = Instance.new("Frame")
+	sideLine.Size = UDim2.new(0, 1, 1, -topH)
+	sideLine.Position = UDim2.new(0, sideW, 0, topH)
+	sideLine.BackgroundColor3 = Theme.Border
+	sideLine.BorderSizePixel = 0
+	sideLine.ZIndex = 9
+	sideLine.Parent = MainFrame
+
+	local Content = Instance.new("Frame")
+	Content.Size = UDim2.new(1, -(sideW + 1), 1, -topH)
+	Content.Position = UDim2.new(0, sideW + 1, 0, topH)
+	Content.BackgroundTransparency = 1
+	Content.ZIndex = 9
+	Content.Parent = MainFrame
+
+	local elemW = winW - sideW - 24
+	local tabs = {}
+
+	function Window:SetWingStyle(styleName, show)
+		ApplyWing(styleName, show)
+	end
+
+	function Window:CreateTab(tabName)
+		local Tab = {}
+
+		local tabBtn = Instance.new("TextButton")
+		tabBtn.Size = UDim2.new(0, sideW - 18, 0, 34)
+		tabBtn.BackgroundColor3 = firstTab and Theme.Accent or Theme.Sidebar
+		tabBtn.Text = tabName
+		tabBtn.TextColor3 = firstTab and Theme.Text or Theme.SubText
+		tabBtn.Font = Enum.Font.GothamSemibold
+		tabBtn.TextSize = 12
+		tabBtn.AutoButtonColor = false
+		tabBtn:SetAttribute("InactiveTab", not firstTab)
+		tabBtn.Parent = Sidebar
+		Corner(tabBtn, 7)
+		TrackAccent(tabBtn, "BackgroundColor3", false)
+
+		local page = Instance.new("ScrollingFrame")
+		page.Size = UDim2.new(1, 0, 1, 0)
+		page.BackgroundTransparency = 1
+		page.BorderSizePixel = 0
+		page.ScrollBarThickness = 4
+		page.ScrollBarImageColor3 = Theme.Accent
+		page.CanvasSize = UDim2.new(0, 0, 0, 0)
+		page.Visible = firstTab
+		page.Parent = Content
+		TrackAccent(page, "ScrollBarImageColor3", false)
+
+		local layout = Instance.new("UIListLayout")
+		layout.Padding = UDim.new(0, 8)
+		layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		layout.SortOrder = Enum.SortOrder.LayoutOrder
+		layout.Parent = page
+
+		local pad = Instance.new("UIPadding")
+		pad.PaddingTop = UDim.new(0, 10)
+		pad.PaddingBottom = UDim.new(0, 12)
+		pad.Parent = page
+
+		layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+			page.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 22)
+		end)
+
+		table.insert(tabs, {btn = tabBtn, page = page})
+		firstTab = false
+
+		tabBtn.MouseButton1Click:Connect(function()
+			for _, t in ipairs(tabs) do
+				t.page.Visible = false
+				t.btn:SetAttribute("InactiveTab", true)
+				TweenService:Create(t.btn, TweenInfo.new(0.18), {BackgroundColor3 = Theme.Sidebar, TextColor3 = Theme.SubText}):Play()
+			end
+			page.Visible = true
+			tabBtn:SetAttribute("InactiveTab", false)
+			TweenService:Create(tabBtn, TweenInfo.new(0.18), {BackgroundColor3 = Theme.Accent, TextColor3 = Theme.Text}):Play()
+		end)
+
+		function Tab:AddSection(text)
+			local lbl = Instance.new("TextLabel")
+			lbl.Size = UDim2.new(0, elemW, 0, 20)
+			lbl.BackgroundTransparency = 1
+			lbl.Text = text
+			lbl.TextColor3 = Theme.SubText
+			lbl.Font = Enum.Font.GothamBold
+			lbl.TextSize = 12
+			lbl.TextXAlignment = Enum.TextXAlignment.Left
+			lbl.Parent = page
+		end
+
+		function Tab:AddButton(text, cb)
+			local b = Instance.new("TextButton")
+			b.Size = UDim2.new(0, elemW, 0, 36)
+			b.BackgroundColor3 = Theme.Element
+			b.Text = ""
+			b.AutoButtonColor = false
+			b:SetAttribute("NoAccent", true)
+			b.Parent = page
+			Corner(b, 7)
+			Stroke(b, Theme.Border, 1)
+
+			local lbl = Instance.new("TextLabel")
+			lbl.Size = UDim2.new(1, -24, 1, 0)
+			lbl.Position = UDim2.new(0, 12, 0, 0)
+			lbl.BackgroundTransparency = 1
+			lbl.Text = text
+			lbl.TextColor3 = Theme.Text
+			lbl.Font = Enum.Font.GothamMedium
+			lbl.TextSize = 12
+			lbl.TextXAlignment = Enum.TextXAlignment.Left
+			lbl.Parent = b
+
+			b.MouseButton1Click:Connect(function()
+				TweenService:Create(b, TweenInfo.new(0.1), {BackgroundColor3 = Theme.ElementHover}):Play()
+				task.delay(0.1, function()
+					if b and b.Parent then
+						TweenService:Create(b, TweenInfo.new(0.15), {BackgroundColor3 = Theme.Element}):Play()
+					end
+				end)
+				if cb then pcall(cb) end
+			end)
+		end
+
+		function Tab:AddToggle(text, defaultState, cb)
+			local state = defaultState or false
+
+			local b = Instance.new("TextButton")
+			b.Size = UDim2.new(0, elemW, 0, 36)
+			b.BackgroundColor3 = Theme.Element
+			b.Text = ""
+			b.AutoButtonColor = false
+			b:SetAttribute("NoAccent", true)
+			b.Parent = page
+			Corner(b, 7)
+			Stroke(b, Theme.Border, 1)
+
+			local lbl = Instance.new("TextLabel")
+			lbl.Size = UDim2.new(1, -64, 1, 0)
+			lbl.Position = UDim2.new(0, 12, 0, 0)
+			lbl.BackgroundTransparency = 1
+			lbl.Text = text
+			lbl.TextColor3 = Theme.Text
+			lbl.Font = Enum.Font.GothamMedium
+			lbl.TextSize = 12
+			lbl.TextXAlignment = Enum.TextXAlignment.Left
+			lbl.Parent = b
+
+			local sw = Instance.new("Frame")
+			sw.Size = UDim2.new(0, 42, 0, 22)
+			sw.Position = UDim2.new(1, -52, 0.5, -11)
+			sw.BackgroundColor3 = state and Theme.Accent or Theme.Background
+			sw:SetAttribute("InactiveTab", not state)
+			sw.Parent = b
+			Corner(sw, 11)
+			Stroke(sw, Theme.Border, 1)
+			TrackAccent(sw, "BackgroundColor3", false)
+
+			local knob = Instance.new("Frame")
+			knob.Size = UDim2.new(0, 16, 0, 16)
+			knob.Position = state and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
+			knob.BackgroundColor3 = Theme.Text
+			knob.Parent = sw
+			Corner(knob, 8)
+
+			b.MouseButton1Click:Connect(function()
+				state = not state
+				sw:SetAttribute("InactiveTab", not state)
+				TweenService:Create(sw, TweenInfo.new(0.18), {BackgroundColor3 = state and Theme.Accent or Theme.Background}):Play()
+				TweenService:Create(knob, TweenInfo.new(0.18), {Position = state and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)}):Play()
+				if cb then pcall(cb, state) end
+			end)
+		end
+
+		function Tab:AddSlider(text, minV, maxV, defV, cb)
+			local ctrl = {}
+			local cur = math.clamp(defV or minV, minV, maxV)
+
+			local frame = Instance.new("Frame")
+			frame.Size = UDim2.new(0, elemW, 0, 48)
+			frame.BackgroundColor3 = Theme.Element
+			frame.Parent = page
+			Corner(frame, 7)
+			Stroke(frame, Theme.Border, 1)
+
+			local lbl = Instance.new("TextLabel")
+			lbl.Size = UDim2.new(1, -68, 0, 24)
+			lbl.Position = UDim2.new(0, 12, 0, 4)
+			lbl.BackgroundTransparency = 1
+			lbl.Text = text
+			lbl.TextColor3 = Theme.Text
+			lbl.Font = Enum.Font.GothamMedium
+			lbl.TextSize = 12
+			lbl.TextXAlignment = Enum.TextXAlignment.Left
+			lbl.Parent = frame
+
+			local valLbl = Instance.new("TextLabel")
+			valLbl.Size = UDim2.new(0, 48, 0, 24)
+			valLbl.Position = UDim2.new(1, -58, 0, 4)
+			valLbl.BackgroundTransparency = 1
+			valLbl.Text = tostring(cur)
+			valLbl.TextColor3 = Theme.Accent
+			valLbl.Font = Enum.Font.GothamBold
+			valLbl.TextSize = 12
+			valLbl.TextXAlignment = Enum.TextXAlignment.Right
+			valLbl.Parent = frame
+			TrackAccent(valLbl, "TextColor3", false)
+
+			local bar = Instance.new("TextButton")
+			bar.Size = UDim2.new(1, -24, 0, 8)
+			bar.Position = UDim2.new(0, 12, 0, 32)
+			bar.BackgroundColor3 = Theme.Background
+			bar.Text = ""
+			bar.AutoButtonColor = false
+			bar.Parent = frame
+			Corner(bar, 4)
+
+			local fill = Instance.new("Frame")
+			fill.Size = UDim2.new((cur - minV) / (maxV - minV), 0, 1, 0)
+			fill.BackgroundColor3 = Theme.Accent
+			fill.BorderSizePixel = 0
+			fill.Parent = bar
+			Corner(fill, 4)
+			TrackAccent(fill, "BackgroundColor3", false)
+
+			function ctrl:SetValue(v)
+				cur = math.clamp(math.floor(v), minV, maxV)
+				local pct = (cur - minV) / (maxV - minV)
+				valLbl.Text = tostring(cur)
+				fill.Size = UDim2.new(pct, 0, 1, 0)
+				if cb then pcall(cb, cur) end
+			end
+
+			local sliding = false
+			local function updateInput(inp)
+				local pct = math.clamp((inp.Position.X - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
+				ctrl:SetValue(minV + (maxV - minV) * pct)
+			end
+
+			bar.InputBegan:Connect(function(inp)
+				if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+					sliding = true
+					updateInput(inp)
+				end
+			end)
+			UserInputService.InputChanged:Connect(function(inp)
+				if sliding and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+					updateInput(inp)
+				end
+			end)
+			UserInputService.InputEnded:Connect(function(inp)
+				if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+					sliding = false
+				end
+			end)
+
+			return ctrl
+		end
+
+		return Tab
+	end
+
+	OpenUI()
+	return Window
+end
+
+--// =========================================================================
+--// ปุ่มลอย UP / DOWN สำหรับมือถือตอนบิน
+--// =========================================================================
+local FlyPad = Instance.new("Frame")
+FlyPad.Name = "FlyPad"
+FlyPad.Size = UDim2.new(0, 68, 0, 116)
+FlyPad.Position = UDim2.new(1, -84, 0.45, -58)
+FlyPad.BackgroundTransparency = 1
+FlyPad.Visible = false
+FlyPad.ZIndex = 25
+FlyPad.Parent = ScreenGui
+
+local upBtn = Instance.new("TextButton")
+upBtn.Size = UDim2.new(1, 0, 0, 52)
+upBtn.Position = UDim2.new(0, 0, 0, 0)
+upBtn.BackgroundColor3 = Theme.Sidebar
+upBtn.Text = "UP"
+upBtn.TextColor3 = Theme.Text
+upBtn.Font = Enum.Font.GothamBold
+upBtn.TextSize = 14
+upBtn:SetAttribute("NoAccent", true)
+upBtn.Parent = FlyPad
+Corner(upBtn, 10)
+Stroke(upBtn, Theme.Accent, 1.5)
+
+local downBtn = Instance.new("TextButton")
+downBtn.Size = UDim2.new(1, 0, 0, 52)
+downBtn.Position = UDim2.new(0, 0, 0, 62)
+downBtn.BackgroundColor3 = Theme.Sidebar
+downBtn.Text = "DOWN"
+downBtn.TextColor3 = Theme.Text
+downBtn.Font = Enum.Font.GothamBold
+downBtn.TextSize = 13
+downBtn:SetAttribute("NoAccent", true)
+downBtn.Parent = FlyPad
+Corner(downBtn, 10)
+Stroke(downBtn, Theme.Border, 1.5)
+
+local holdUp, holdDown = false, false
+upBtn.MouseButton1Down:Connect(function() holdUp = true end)
+upBtn.MouseButton1Up:Connect(function() holdUp = false end)
+upBtn.MouseLeave:Connect(function() holdUp = false end)
+
+downBtn.MouseButton1Down:Connect(function() holdDown = true end)
+downBtn.MouseButton1Up:Connect(function() holdDown = false end)
+downBtn.MouseLeave:Connect(function() holdDown = false end)
+
+--// =========================================================================
+--// ระบบเคลื่อนที่ (Fly + WalkSpeed + Infinite Jump)
+--// =========================================================================
+local MoveState = {
+	Fly = false,
+	FlySpeed = 60,
+	Walk = false,
+	WalkSpeed = 50,
+	InfJump = false,
+	bv = nil,
+	bg = nil,
+	flyConn = nil,
+	jumpConn = nil
+}
+
+local function StopFly()
+	FlyPad.Visible = false
+	holdUp = false
+	holdDown = false
+	if MoveState.flyConn then MoveState.flyConn:Disconnect() MoveState.flyConn = nil end
+	if MoveState.bv then MoveState.bv:Destroy() MoveState.bv = nil end
+	if MoveState.bg then MoveState.bg:Destroy() MoveState.bg = nil end
+	local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+	if hum then hum.PlatformStand = false end
+end
+
+local function StartFly()
+	StopFly()
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not root or not hum then return end
+
+	if IsSmallScreen then
+		FlyPad.Visible = true
+	end
+
+	local bv = Instance.new("BodyVelocity")
+	bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+	bv.Velocity = Vector3.zero
+	bv.Parent = root
+
+	local bg = Instance.new("BodyGyro")
+	bg.MaxTorque = Vector3.new(1e5, 1e5, 1e5)
+	bg.P = 1e4
+	bg.CFrame = root.CFrame
+	bg.Parent = root
+
+	MoveState.bv = bv
+	MoveState.bg = bg
+
+	MoveState.flyConn = RunService.RenderStepped:Connect(function()
+		if not MoveState.Fly then StopFly() return end
+		local c = LocalPlayer.Character
+		local hrp = c and c:FindFirstChild("HumanoidRootPart")
+		local h = c and c:FindFirstChildOfClass("Humanoid")
+		local cam = workspace.CurrentCamera
+		if not hrp or not h or not cam then return end
+
+		h.PlatformStand = true
+		local vel = Vector3.zero
+
+		if h.MoveDirection.Magnitude > 0 then
+			local flat = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
+			if flat.Magnitude > 0 then
+				flat = flat.Unit
+				local fwd = h.MoveDirection:Dot(flat)
+				vel += (cam.CFrame.LookVector * fwd) + (h.MoveDirection - flat * fwd)
+			else
+				vel += h.MoveDirection
+			end
+		end
+
+		if holdUp or UserInputService:IsKeyDown(Enum.KeyCode.Space) or UserInputService:IsKeyDown(Enum.KeyCode.E) then
+			vel += Vector3.new(0, 1, 0)
+		end
+		if holdDown or UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.Q) then
+			vel -= Vector3.new(0, 1, 0)
+		end
+
+		if vel.Magnitude > 0 then
+			vel = vel.Unit * MoveState.FlySpeed
+		end
+
+		bv.Velocity = vel
+		bg.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + cam.CFrame.LookVector)
+	end)
+end
+
+RunService.Heartbeat:Connect(function()
+	if MoveState.Walk then
+		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+		if hum and hum.WalkSpeed ~= MoveState.WalkSpeed then
+			hum.WalkSpeed = MoveState.WalkSpeed
+		end
+	end
+end)
+
+LocalPlayer.CharacterAdded:Connect(function()
+	task.wait(0.25)
+	if MoveState.Fly then StartFly() end
+end)
+
+--// =========================================================================
+--// ระบบล็อคหัวผู้เล่น (Head Lock)
+--// =========================================================================
+local AimState = {
+	Enabled = false,
+	TeamCheck = true,
+	AliveCheck = true,
+	MaxDist = 500,
+	Smooth = 0.25
+}
+
+local function GetTargetHead()
+	local cam = workspace.CurrentCamera
+	if not cam then return nil end
+
+	local bestHead = nil
+	local bestDist = math.huge
+	local center = Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
+	local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer then
+			if AimState.TeamCheck and LocalPlayer.Team and plr.Team == LocalPlayer.Team then
+				continue
+			end
+
+			local char = plr.Character
+			local head = char and char:FindFirstChild("Head")
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+
+			if head and hum then
+				if AimState.AliveCheck and hum.Health <= 0 then
+					continue
+				end
+				if myRoot and (head.Position - myRoot.Position).Magnitude > AimState.MaxDist then
+					continue
+				end
+
+				local scr, onScreen = cam:WorldToViewportPoint(head.Position)
+				if onScreen and scr.Z > 0 then
+					local d = (Vector2.new(scr.X, scr.Y) - center).Magnitude
+					if d < bestDist then
+						bestDist = d
+						bestHead = head
+					end
+				end
+			end
+		end
+	end
+
+	return bestHead
+end
+
+RunService.RenderStepped:Connect(function()
+	if not AimState.Enabled then return end
+	local cam = workspace.CurrentCamera
+	local head = GetTargetHead()
+	if head and cam then
+		local goal = CFrame.lookAt(cam.CFrame.Position, head.Position)
+		cam.CFrame = cam.CFrame:Lerp(goal, math.clamp(AimState.Smooth, 0.05, 1))
+	end
+end)
+
+--// =========================================================================
+--// สร้าง UI และแท็บทั้งหมด
+--// =========================================================================
+local Hub = UILibrary:CreateWindow("NOVA HUB", "v6.1")
+
+local MoveTab = Hub:CreateTab("การเคลื่อนที่")
+MoveTab:AddSection("ระบบบิน (Fly)")
+MoveTab:AddToggle("เปิดใช้งานระบบบิน (Fly)", false, function(s)
+	MoveState.Fly = s
+	if s then StartFly() else StopFly() end
+end)
+MoveTab:AddSlider("ความเร็วในการบิน (Fly Speed)", 10, 250, 60, function(v)
+	MoveState.FlySpeed = v
+end)
+
+MoveTab:AddSection("วิ่งเร็ว และ กระโดดไม่จำกัด")
+MoveTab:AddToggle("เปิดใช้งานวิ่งเร็ว (WalkSpeed)", false, function(s)
+	MoveState.Walk = s
+	local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+	if hum then hum.WalkSpeed = s and MoveState.WalkSpeed or 16 end
+end)
+MoveTab:AddSlider("ปรับความเร็ววิ่ง (Speed)", 16, 250, 50, function(v)
+	MoveState.WalkSpeed = v
+	if MoveState.Walk then
+		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+		if hum then hum.WalkSpeed = v end
+	end
+end)
+MoveTab:AddToggle("กระโดดไม่จำกัด (Infinite Jump)", false, function(s)
+	MoveState.InfJump = s
+	if MoveState.jumpConn then MoveState.jumpConn:Disconnect() MoveState.jumpConn = nil end
+	if s then
+		MoveState.jumpConn = UserInputService.JumpRequest:Connect(function()
+			local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+			if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+		end)
+	end
+end)
+
+local AimTab = Hub:CreateTab("ล็อคหัว")
+AimTab:AddSection("ระบบล็อคหัวผู้เล่น (Head Lock)")
+AimTab:AddToggle("เปิดใช้งานล็อคหัว (Head Lock)", false, function(s)
+	AimState.Enabled = s
+end)
+AimTab:AddToggle("ไม่ล็อคเพื่อนร่วมทีม (Team Check)", true, function(s)
+	AimState.TeamCheck = s
+end)
+AimTab:AddToggle("ข้ามผู้เล่นที่ตายแล้ว (Alive Check)", true, function(s)
+	AimState.AliveCheck = s
+end)
+AimTab:AddSlider("ความนุ่มนวลในการหันกล้อง", 5, 100, 25, function(v)
+	AimState.Smooth = v / 100
+end)
+AimTab:AddSlider("ระยะล็อคสูงสุด (Studs)", 50, 1500, 500, function(v)
+	AimState.MaxDist = v
+end)
+
+local StyleTab = Hub:CreateTab("ธีม & ปีก")
+StyleTab:AddSection("ปรับปีกมังกรที่ขอบหน้าต่าง")
+StyleTab:AddToggle("แสดงปีกมังกร (Dragon Wings)", true, function(s)
+	Hub:SetWingStyle(nil, s)
+end)
+StyleTab:AddButton("ทรงปีก: Classic Wyvern", function()
+	Hub:SetWingStyle("Classic", true)
+end)
+StyleTab:AddButton("ทรงปีก: Spread Drake", function()
+	Hub:SetWingStyle("Spread", true)
+end)
+StyleTab:AddButton("ทรงปีก: Razor Wing", function()
+	Hub:SetWingStyle("Razor", true)
+end)
+
+local r, g, b = 88, 101, 242
+local sr, sg, sb
+
+local function applyRgb()
+	SetAccentColor(Color3.fromRGB(r, g, b))
+end
+
+local function setPreset(nr, ng, nb)
+	r, g, b = nr, ng, nb
+	if sr then sr:SetValue(nr) end
+	if sg then sg:SetValue(ng) end
+	if sb then sb:SetValue(nb) end
+	applyRgb()
+end
+
+StyleTab:AddSection("ธีมสีสำเร็จรูป")
+StyleTab:AddButton("สีม่วงคราม (Default)", function() setPreset(88, 101, 242) end)
+StyleTab:AddButton("สีฟ้าไซเบอร์ (Cyan)", function() setPreset(0, 195, 255) end)
+StyleTab:AddButton("สีเขียวมรกต (Green)", function() setPreset(35, 209, 139) end)
+StyleTab:AddButton("สีแดงเพลิง (Red)", function() setPreset(235, 64, 82) end)
+StyleTab:AddButton("สีทองอำพัน (Gold)", function() setPreset(245, 175, 40) end)
+
+StyleTab:AddSection("ผสมสี RGB")
+sr = StyleTab:AddSlider("สีแดง (Red)", 0, 255, r, function(v) r = v applyRgb() end)
+sg = StyleTab:AddSlider("สีเขียว (Green)", 0, 255, g, function(v) g = v applyRgb() end)
+sb = StyleTab:AddSlider("สีน้ำเงิน (Blue)", 0, 255, b, function(v) b = v applyRgb() end)
