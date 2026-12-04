@@ -1,0 +1,98 @@
+--// Services เพิ่มเติมสำหรับระบบล็อคหัว
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+--// การตั้งค่าระบบล็อคหัว
+local AimConfig = {
+    Enabled = false,
+    TeamCheck = true,
+    AliveCheck = true,
+    MaxDistance = 500,
+    Smoothness = 0.25 -- ค่า 0.1 - 1 (ยิ่งน้อยยิ่งนุ่ม ยิ่งมากยิ่งล็อคไว/แข็ง)
+}
+
+--// ฟังก์ชันค้นหาหัวของผู้เล่นเป้าหมายที่ใกล้ที่สุดบนหน้าจอและในระยะ
+local function GetClosestPlayerHead()
+    local closestHead = nil
+    local shortestScreenDist = math.huge
+    local centerScreen = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+
+    local myChar = LocalPlayer.Character
+    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            -- ตรวจสอบทีม
+            if AimConfig.TeamCheck and LocalPlayer.Team and player.Team == LocalPlayer.Team then
+                continue
+            end
+
+            local char = player.Character
+            local head = char and char:FindFirstChild("Head")
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+
+            if head and hum then
+                -- ตรวจสอบว่ายังมีชีวิตอยู่
+                if AimConfig.AliveCheck and hum.Health <= 0 then
+                    continue
+                end
+
+                -- ตรวจสอบระยะห่างในโลก 3D
+                if myRoot then
+                    local worldDist = (head.Position - myRoot.Position).Magnitude
+                    if worldDist > AimConfig.MaxDistance then
+                        continue
+                    end
+                end
+
+                -- คำนวณตำแหน่งหัวบนหน้าจอ 2D
+                local screenPos, onScreen = Camera:WorldToViewportPoint(head.Position)
+                if onScreen and screenPos.Z > 0 then
+                    local screenDist = (Vector2.new(screenPos.X, screenPos.Y) - centerScreen).Magnitude
+                    if screenDist < shortestScreenDist then
+                        shortestScreenDist = screenDist
+                        closestHead = head
+                    end
+                end
+            end
+        end
+    end
+
+    return closestHead
+end
+
+--// ลูปเล็งกล้องไปที่หัวเป้าหมายแบบ Real-time
+RunService.RenderStepped:Connect(function()
+    if not AimConfig.Enabled then return end
+    local targetHead = GetClosestPlayerHead()
+    if targetHead and Camera then
+        local targetCFrame = CFrame.lookAt(Camera.CFrame.Position, targetHead.Position)
+        Camera.CFrame = Camera.CFrame:Lerp(targetCFrame, math.clamp(AimConfig.Smoothness, 0.05, 1))
+    end
+end)
+
+--// เพิ่มแท็บใหม่ใน UI เดิม (MyUI)
+local AimTab = MyUI:CreateTab("ล็อคหัว")
+
+AimTab:AddSection("ระบบล็อคหัวผู้เล่น (Head Lock)")
+AimTab:AddToggle("เปิดใช้งานล็อคหัว (Head Lock)", false, function(state)
+    AimConfig.Enabled = state
+end)
+
+AimTab:AddToggle("ไม่ล็อคเพื่อนร่วมทีม (Team Check)", true, function(state)
+    AimConfig.TeamCheck = state
+end)
+
+AimTab:AddToggle("ข้ามผู้เล่นที่ตายแล้ว (Alive Check)", true, function(state)
+    AimConfig.AliveCheck = state
+end)
+
+AimTab:AddSlider("ความนุ่มนวลในการหันกล้อง", 5, 100, 25, function(val)
+    AimConfig.Smoothness = val / 100
+end)
+
+AimTab:AddSlider("ระยะล็อคสูงสุด (Studs)", 50, 1500, 500, function(val)
+    AimConfig.MaxDistance = val
+end)
